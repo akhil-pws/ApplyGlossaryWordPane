@@ -143,7 +143,8 @@ export class UIService {
             onPredefinedTable: () => void,
             onCustomizedTable: () => void,
             onDefaultTextStyle: () => void,
-            onCustomizedStyle: () => void
+            onCustomizedStyle: () => void,
+            onConfigureWatermark: () => void
         }
     ): void {
         document.getElementById('home')?.addEventListener('click', handlers.onHome);
@@ -157,6 +158,7 @@ export class UIService {
         document.getElementById('customized-table')?.addEventListener('click', handlers.onCustomizedTable);
         document.getElementById('default-text-style')?.addEventListener('click', handlers.onDefaultTextStyle);
         document.getElementById('customized-style')?.addEventListener('click', handlers.onCustomizedStyle);
+        document.getElementById('configure-watermark')?.addEventListener('click', handlers.onConfigureWatermark);
 
         // While the mode or Tools menu is open, lift the header above sticky content (e.g. the chat header,
         // a flex item whose sticky-top z-index applies even when it isn't positioned) so the menu isn't covered

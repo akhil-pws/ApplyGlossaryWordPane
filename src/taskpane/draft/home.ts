@@ -8,6 +8,7 @@ import { loadSummarypage } from "../summary/summary";
 import { summaryService } from "../services/summary.service";
 import { updateSummaryHistory, updateSummaryTagPrompt } from "../summary/summary.api";
 import { DocStorage } from "../utils/doc-storage";
+import { ensureAIWatermark } from "../utils/watermark";
 import { AIRevisionSession } from "../utils/ai-revision";
 import { faMicrochipAi, getIconSvg } from "../utils/fontawesome-icons";
 import { approvalTagNoteHtml, isDocumentApproved } from "../approval/approval";
@@ -182,6 +183,8 @@ export async function replaceMention(word: any, type: any) {
             }
 
             let newSelection = selection;
+            // False only when an empty/applied tag falls back to its #placeholder#
+            let contentInserted = true;
 
             if (type === 'TABLE') {
                 const parser = new DOMParser();
@@ -321,6 +324,7 @@ export async function replaceMention(word: any, type: any) {
             } else {
                 if (word.EditorValue === '' || word.IsApplied) {
                     selection.insertParagraph(`#${word.DisplayName}#`, Word.InsertLocation.before);
+                    contentInserted = false;
                 } else {
                     let content = removeQuotes(word.EditorValue);
                     let lines = content.split(/\r?\n/); // Handle both \r\n and \n
@@ -339,6 +343,8 @@ export async function replaceMention(word: any, type: any) {
             newSelection = nextLineParagraph;
             selection.select(); // Select the new paragraph where the cursor will be
             await context.sync();
+
+            if (contentInserted) await ensureAIWatermark(context);
 
         } catch (error) {
             console.error('Detailed error:', error);
@@ -1126,6 +1132,7 @@ export async function insertTagPrompt(tag, type: "Summary" | "AITag" = "AITag") 
             anchorChar.delete();
 
             await context.sync();
+            if (bookmarkStart && bookmarkEnd) await ensureAIWatermark(context);
             toaster("Inserted successfully", "success");
 
         } catch (err) {
