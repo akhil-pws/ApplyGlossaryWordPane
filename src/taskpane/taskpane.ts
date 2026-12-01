@@ -6,13 +6,14 @@ import { UIService } from "./services/ui.service";
 import { StoreService } from "./services/store.service";
 import { AIService } from "./services/ai.service";
 import { DocStorage } from "./utils/doc-storage";
+import { ensureAIWatermark, getWatermarkOptions, refreshAIWatermarkIfPresent, resetWatermarkOptions, saveWatermarkOptions, WATERMARK_OPTIONS, WatermarkOptions } from "./utils/watermark";
 import { AIRevisionSession } from "./utils/ai-revision";
 // Note: GlossaryService import removed if unused or moved
 
 // Restoration of variables needed by the rest of the file (Legacy Support - check if needed)
 import { generateCheckboxHistory, getDateTimeStamp, initializeAIHistoryEvents, loadHomepage, replaceMention, setupPromptBuilderUI } from "./draft/home";
 import { chatfooter, colorTable, insertLineWithHeadingStyle, mapImagesToComponentObjects, resolveWordTableStyle, selectMatchingBookmarkFromSelection, findMatchingBookmarkName, extractChatIdFromBookmark, isSameChatSession, svgBase64ToPngBase64, switchModeIcon, switchToAddTag, switchToPromptBuilder, updateEditorFinalTable, parseHtmlTableToGrid, transposeGrid, detectTableCase, confirmSwitchChatHistory, applyCustomTextStyleToCell } from "./draft/draft-functions";
-import { addtagbody, customizeTablePopup, customizeTextStylePopup, customizedStylePopup, logoheader, navTabs, toaster } from "./components/bodyelements";
+import { addtagbody, customizeTablePopup, customizeTextStylePopup, customizedStylePopup, watermarkPopup, logoheader, navTabs, toaster } from "./components/bodyelements";
 import { addAiHistory, addGroupKey, fetchGlossaryTemplate, getAiHistory, getAllClients, getAllCustomTables, getAllPromptTemplates, getGeneralImages, getReportById, getReportHeadImageById, loginUser, updateGroupKey, getAllCustomTexts } from "./draft/draft.api";
 import { wordTableStyles } from "./components/tablestyles";
 import { mapApiStyleToCustomStyle } from "./components/customstyles";
@@ -640,6 +641,11 @@ async function fetchDocument(action) {
         if (!store.isPendingResponse) {
           customizeCustomStyle();
         }
+      },
+      onConfigureWatermark: () => {
+        if (!store.isPendingResponse) {
+          configureWatermark();
+        }
       }
     });
 
@@ -1039,6 +1045,7 @@ export async function applyTagFn() {
 
 async function applyImageTagFn(body: Word.Body, context: Word.RequestContext, aiRevision?: AIRevisionSession) {
   const store = StoreService.getInstance();
+  let contentInserted = false;
   for (let i = 0; i < store.imageList.length; i++) {
     const tag = store.imageList[i];
     const searchResults = body.search(`$${tag.DisplayName}$`, {
@@ -1068,9 +1075,11 @@ async function applyImageTagFn(body: Word.Body, context: Word.RequestContext, ai
         const pic = imageRange.insertInlinePictureFromBase64(base64Image, Word.InsertLocation.replace);
         await context.sync();
         if (aiRevision) await aiRevision.markAsAI(pic.getRange());
+        contentInserted = true;
       }
     }
   }
+  if (contentInserted) await ensureAIWatermark(context);
   await context.sync();
   toaster("AI tag application completed!", "success");
   loadHomepage(store.availableKeys);
@@ -1089,6 +1098,7 @@ export async function applySummaryTagFn(
   toaster("Please wait... applying Summary tags", "info");
 
   const store = StoreService.getInstance();
+  let contentInserted = false;
   for (const tag of store.summaryTagList) {
     tag.EditorValue = removeQuotes(tag.Response);
     if (!tag.Response) continue;
@@ -1301,6 +1311,7 @@ export async function applySummaryTagFn(
          3️⃣ Create SINGLE bookmark
       -------------------------------------------------- */
       if (bookmarkStart && bookmarkEnd) {
+        contentInserted = true;
         const tagId = tag.ID || tag.ReportHeadSummaryTagID;
         const matchedKey = (store.summaryTagList || []).find((k: any) =>
           k === tag ||
@@ -1341,6 +1352,7 @@ export async function applySummaryTagFn(
       }
     }
   }
+  if (contentInserted) await ensureAIWatermark(context);
   await context.sync();
   toaster("Summary tag application completed!", "success");
   loadSummarypage(store.availableKeys);
@@ -1359,6 +1371,7 @@ export async function applyAITagFn(
   toaster("Please wait... applying AI tags", "info");
 
   const store = StoreService.getInstance();
+  let contentInserted = false;
   for (const tag of store.aiTagList) {
     tag.EditorValue = removeQuotes(tag.EditorValue);
     if (!tag.EditorValue || tag.IsApplied) continue;
@@ -1591,6 +1604,7 @@ export async function applyAITagFn(
          3️⃣ Create SINGLE bookmark
       -------------------------------------------------- */
       if (bookmarkStart && bookmarkEnd) {
+        contentInserted = true;
         const tagId = tag.ID || tag.ReportHeadGroupKeyID;
         const matchedKey = (store.availableKeys || []).find((k: any) =>
           k === tag ||
@@ -1638,6 +1652,7 @@ export async function applyAITagFn(
       }
     }
   }
+  if (contentInserted) await ensureAIWatermark(context);
 }
 
 export async function normalizeBlankLines(
@@ -2733,6 +2748,129 @@ export async function customizeTextStyle() {
       container.innerHTML = "";
     });
   }
+}
+
+export function configureWatermark() {
+  const container = document.getElementById("confirmation-popup");
+  if (!container) return;
+
+  // Preview is a US Letter page (612 x 792pt) with 1in (72pt) margins
+  const PAGE_W = 170;
+  const SCALE = PAGE_W / 612;
+  const MARGIN = 72 * SCALE;
+  const PAGE_H = 792 * SCALE;
+
+  const value = (id: string) => (document.getElementById(id) as HTMLInputElement).value;
+  const checked = (id: string) => (document.getElementById(id) as HTMLInputElement).checked;
+  const num = (id: string, fallback: number, min: number, max: number) => {
+    const n = parseFloat(value(id));
+    return isNaN(n) ? fallback : Math.min(max, Math.max(min, n));
+  };
+
+  const readForm = (): WatermarkOptions => {
+    const h = value("wm-horizontal");
+    const v = value("wm-vertical");
+    return {
+      text: value("wm-text").trim(),
+      fontFamily: value("wm-font"),
+      bold: checked("wm-bold"),
+      italic: checked("wm-italic"),
+      color: value("wm-color"),
+      opacity: num("wm-opacity", 0, 0, 100) / 100,
+      rotation: num("wm-rotation", 315, 0, 359),
+      widthPt: num("wm-width", WATERMARK_OPTIONS.widthPt, 10, 1000),
+      heightPt: num("wm-height", WATERMARK_OPTIONS.heightPt, 5, 1000),
+      horizontal: h === "custom" ? num("wm-horizontal-offset", 0, -1000, 1000) : h as WatermarkOptions["horizontal"],
+      vertical: v === "custom" ? num("wm-vertical-offset", 0, -1000, 1000) : v as WatermarkOptions["vertical"],
+      relativeTo: value("wm-relative") as WatermarkOptions["relativeTo"],
+      behindText: checked("wm-behind"),
+    };
+  };
+
+  const updatePreview = () => {
+    const o = readForm();
+    document.getElementById("wm-opacity-value").textContent = `${Math.round(o.opacity * 100)}%${o.opacity === 0 ? " (invisible)" : ""}`;
+    document.getElementById("wm-horizontal-offset").classList.toggle("d-none", value("wm-horizontal") !== "custom");
+    document.getElementById("wm-vertical-offset").classList.toggle("d-none", value("wm-vertical") !== "custom");
+
+    const marginBox = document.getElementById("wm-preview-margin");
+    Object.assign(marginBox.style, { left: `${MARGIN}px`, top: `${MARGIN}px`, width: `${PAGE_W - 2 * MARGIN}px`, height: `${PAGE_H - 2 * MARGIN}px` });
+
+    const area = o.relativeTo === "page"
+      ? { x: 0, y: 0, w: PAGE_W, h: PAGE_H }
+      : { x: MARGIN, y: MARGIN, w: PAGE_W - 2 * MARGIN, h: PAGE_H - 2 * MARGIN };
+    const w = o.widthPt * SCALE;
+    const h = o.heightPt * SCALE;
+    const place = (pos: string | number, start: number, size: number, box: number) =>
+      typeof pos === "number" ? start + pos * SCALE
+        : pos === "left" || pos === "top" ? start
+          : pos === "right" || pos === "bottom" ? start + size - box
+            : start + (size - box) / 2;
+
+    const el = document.getElementById("wm-preview-text");
+    Object.assign(el.style, {
+      left: `${place(o.horizontal, area.x, area.w, w)}px`,
+      top: `${place(o.vertical, area.y, area.h, h)}px`,
+      width: `${w}px`,
+      height: `${h}px`,
+      transform: `rotate(${o.rotation}deg)`,
+      outline: o.opacity === 0 ? "1px dashed #999" : "none",
+      zIndex: o.behindText ? "0" : "2",
+    });
+
+    // Word stretches the text to fill the box, so scale the preview text the same way
+    const span = document.createElement("span");
+    span.textContent = o.text || " ";
+    Object.assign(span.style, {
+      fontFamily: o.fontFamily,
+      fontWeight: o.bold ? "bold" : "normal",
+      fontStyle: o.italic ? "italic" : "normal",
+      fontSize: `${h}px`,
+      color: o.color,
+      opacity: String(o.opacity),
+      display: "inline-block",
+      transformOrigin: "center",
+    });
+    el.replaceChildren(span);
+    if (span.offsetWidth > 0) span.style.transform = `scaleX(${w / span.offsetWidth})`;
+  };
+
+  const render = (options: WatermarkOptions) => {
+    container.innerHTML = watermarkPopup(options);
+    updatePreview();
+
+    container.querySelectorAll("input, select").forEach(input => {
+      input.addEventListener("input", updatePreview);
+      input.addEventListener("change", updatePreview);
+    });
+
+    document.getElementById("wm-reset").addEventListener("click", () => render({ ...WATERMARK_OPTIONS }));
+    document.getElementById("wm-cancel").addEventListener("click", () => { container.innerHTML = ""; });
+    document.getElementById("wm-save").addEventListener("click", async () => {
+      const options = readForm();
+      if (!options.text) {
+        toaster("Watermark text can't be empty", "error");
+        return;
+      }
+
+      if (JSON.stringify(options) === JSON.stringify(WATERMARK_OPTIONS)) {
+        resetWatermarkOptions();
+      } else {
+        saveWatermarkOptions(options);
+      }
+      container.innerHTML = "";
+
+      try {
+        const updated = await refreshAIWatermarkIfPresent();
+        toaster(updated ? "Watermark updated in the document" : "Watermark settings saved", "success");
+      } catch (err) {
+        console.error("Failed to update watermark:", err);
+        toaster("Settings saved, but the document watermark couldn't be updated", "error");
+      }
+    });
+  };
+
+  render(getWatermarkOptions());
 }
 
 export async function customizeCustomStyle() {

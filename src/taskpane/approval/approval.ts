@@ -59,6 +59,7 @@ const LOCKED_TOOL_IDS = [
   'customized-table',
   'default-text-style',
   'customized-style',
+  'configure-watermark',
   'define-formatting',
   'glossary',
   'removeFormatting',

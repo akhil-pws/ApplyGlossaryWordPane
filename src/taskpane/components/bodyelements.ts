@@ -1,5 +1,6 @@
 import { StoreService } from "../services/store.service";
 import { wordTableStyles } from "./tablestyles";
+import { WatermarkOptions } from "../utils/watermark";
 
 function addtagbody(sponsorOptions, sourceOptions, isSummaryMode = false, showResponseMode = false) {
   const body = `<div class="modal-dialog">
@@ -380,6 +381,11 @@ function logoheader(storedUrl) {
               <i class="fa fa-palette me-2" aria-hidden="true"></i> Customized Styles
             </a>
           </li>
+          <li>
+            <a class="dropdown-item" href="#" id="configure-watermark">
+              <i class="fa fa-stamp me-2" aria-hidden="true"></i> Configure Watermark
+            </a>
+          </li>
           <li><hr class="dropdown-divider"></li>
         <li>
             <a class="dropdown-item" href="#" id="define-formatting">
@@ -539,6 +545,151 @@ function customizedStylePopup(selectedValue: string, availableStyles: any[]) {
       <div class="modal-footer border-0">
         <button type="button" class="btn btn-link ${isDark ? "text-info" : "text-primary"}" id="customized-style-popup-cancel">Cancel</button>
         <button type="button" class="btn btn-primary text-white" id="customized-style-popup-confirm">Ok</button>
+      </div>
+    </div>
+  </div>
+</div>
+  `;
+}
+
+const WATERMARK_FONTS = ["Calibri", "Arial", "Segoe UI", "Times New Roman", "Georgia", "Verdana", "Courier New"];
+const WATERMARK_ROTATIONS = [
+  { value: 315, label: "Diagonal (up)" },
+  { value: 45, label: "Diagonal (down)" },
+  { value: 0, label: "Horizontal" },
+  { value: 270, label: "Vertical" },
+];
+
+function watermarkPopup(options: WatermarkOptions) {
+  const store = StoreService.getInstance();
+  const isDark = store.theme === "Dark";
+  const popupClass = isDark ? "bg-dark text-light" : "bg-light text-dark";
+  const inputClass = isDark ? "bg-dark text-light border-light" : "bg-white text-dark";
+  const esc = (v: string) => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const opt = (value: string | number, label: string, selected: boolean) =>
+    `<option value="${value}" ${selected ? "selected" : ""}>${label}</option>`;
+
+  const fonts = WATERMARK_FONTS.includes(options.fontFamily) ? WATERMARK_FONTS : [options.fontFamily, ...WATERMARK_FONTS];
+  const rotations = WATERMARK_ROTATIONS.some(r => r.value === options.rotation)
+    ? WATERMARK_ROTATIONS
+    : [...WATERMARK_ROTATIONS, { value: options.rotation, label: `${options.rotation}°` }];
+  const isCustomH = typeof options.horizontal === "number";
+  const isCustomV = typeof options.vertical === "number";
+
+  return `
+<div class="modal show d-block" tabindex="-1">
+  <div class="modal-dialog modal-dialog-scrollable">
+    <div class="modal-content ${popupClass}">
+      <div class="modal-header border-0 pb-0">
+        <h5 class="fw-bold mb-0">Configure Watermark</h5>
+      </div>
+
+      <div class="modal-body small">
+        <div class="d-flex justify-content-center mb-3">
+          <div id="wm-preview-page" class="border rounded position-relative overflow-hidden bg-white" style="width:170px;height:220px;">
+            <div id="wm-preview-margin" class="position-absolute" style="border:1px dashed #d0d0d0;"></div>
+            <div id="wm-preview-text" class="position-absolute text-nowrap d-flex align-items-center justify-content-center" style="line-height:1;"></div>
+          </div>
+        </div>
+
+        <div class="mb-2">
+          <label for="wm-text" class="form-label fw-bold mb-1">Text</label>
+          <input type="text" class="form-control form-control-sm ${inputClass}" id="wm-text" maxlength="100" value="${esc(options.text)}">
+        </div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-7">
+            <label for="wm-font" class="form-label fw-bold mb-1">Font</label>
+            <select class="form-select form-select-sm ${inputClass}" id="wm-font">
+              ${fonts.map(f => opt(esc(f), esc(f), f === options.fontFamily)).join("")}
+            </select>
+          </div>
+          <div class="col-5 d-flex align-items-end gap-3 pb-1">
+            <div class="form-check mb-0">
+              <input class="form-check-input" type="checkbox" id="wm-bold" ${options.bold ? "checked" : ""}>
+              <label class="form-check-label fw-bold" for="wm-bold">B</label>
+            </div>
+            <div class="form-check mb-0">
+              <input class="form-check-input" type="checkbox" id="wm-italic" ${options.italic ? "checked" : ""}>
+              <label class="form-check-label fst-italic" for="wm-italic">I</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-4">
+            <label for="wm-color" class="form-label fw-bold mb-1">Colour</label>
+            <input type="color" class="form-control form-control-sm form-control-color w-100" id="wm-color" value="${esc(options.color)}">
+          </div>
+          <div class="col-8">
+            <label for="wm-opacity" class="form-label fw-bold mb-1">Opacity: <span id="wm-opacity-value">${Math.round(options.opacity * 100)}%</span></label>
+            <input type="range" class="form-range" id="wm-opacity" min="0" max="100" step="5" value="${Math.round(options.opacity * 100)}">
+          </div>
+        </div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-6">
+            <label for="wm-rotation" class="form-label fw-bold mb-1">Layout</label>
+            <select class="form-select form-select-sm ${inputClass}" id="wm-rotation">
+              ${rotations.map(r => opt(r.value, r.label, r.value === options.rotation)).join("")}
+            </select>
+          </div>
+          <div class="col-3">
+            <label for="wm-width" class="form-label fw-bold mb-1">Width (pt)</label>
+            <input type="number" class="form-control form-control-sm ${inputClass}" id="wm-width" min="10" max="1000" value="${options.widthPt}">
+          </div>
+          <div class="col-3">
+            <label for="wm-height" class="form-label fw-bold mb-1">Height (pt)</label>
+            <input type="number" class="form-control form-control-sm ${inputClass}" id="wm-height" min="5" max="1000" value="${options.heightPt}">
+          </div>
+        </div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-6">
+            <label for="wm-horizontal" class="form-label fw-bold mb-1">Horizontal</label>
+            <select class="form-select form-select-sm ${inputClass}" id="wm-horizontal">
+              ${["left", "center", "right"].map(v => opt(v, v[0].toUpperCase() + v.slice(1), options.horizontal === v)).join("")}
+              ${opt("custom", "Offset (pt)", isCustomH)}
+            </select>
+            <input type="number" class="form-control form-control-sm mt-1 ${inputClass} ${isCustomH ? "" : "d-none"}" id="wm-horizontal-offset" placeholder="pt from left" value="${isCustomH ? options.horizontal : 0}">
+          </div>
+          <div class="col-6">
+            <label for="wm-vertical" class="form-label fw-bold mb-1">Vertical</label>
+            <select class="form-select form-select-sm ${inputClass}" id="wm-vertical">
+              ${["top", "center", "bottom"].map(v => opt(v, v[0].toUpperCase() + v.slice(1), options.vertical === v)).join("")}
+              ${opt("custom", "Offset (pt)", isCustomV)}
+            </select>
+            <input type="number" class="form-control form-control-sm mt-1 ${inputClass} ${isCustomV ? "" : "d-none"}" id="wm-vertical-offset" placeholder="pt from top" value="${isCustomV ? options.vertical : 0}">
+          </div>
+        </div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-6">
+            <label for="wm-relative" class="form-label fw-bold mb-1">Position relative to</label>
+            <select class="form-select form-select-sm ${inputClass}" id="wm-relative">
+              ${opt("margin", "Margins", options.relativeTo === "margin")}
+              ${opt("page", "Page edge", options.relativeTo === "page")}
+            </select>
+          </div>
+          <div class="col-6 d-flex align-items-end pb-1">
+            <div class="form-check mb-0">
+              <input class="form-check-input" type="checkbox" id="wm-behind" ${options.behindText ? "checked" : ""}>
+              <label class="form-check-label" for="wm-behind">Behind text</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="alert alert-info py-2 mb-0" role="alert">
+          The watermark is added when AI tags, summary tags or properties are inserted. Saving also updates the watermark already in this document.
+        </div>
+      </div>
+
+      <div class="modal-footer border-0 justify-content-between">
+        <button type="button" class="btn btn-link ${isDark ? "text-info" : "text-primary"} px-0" id="wm-reset">Reset to defaults</button>
+        <div>
+          <button type="button" class="btn btn-link ${isDark ? "text-info" : "text-primary"}" id="wm-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary text-white" id="wm-save">Save</button>
+        </div>
       </div>
     </div>
   </div>
@@ -709,4 +860,4 @@ function NewChatSourceModalPopup(sourceList: any[] = [], defaultTitle: string = 
   `;
 }
 
-export { modeOptions, ReasonForChangePopup, navTabs, addtagbody, promptbuilderbody, logoheader, Confirmationpopup, toaster, DataModalPopup, customizeTablePopup, customizeTextStylePopup, customizedStylePopup, PromptBuilderModalPopup, NewChatSourceModalPopup };
+export { modeOptions, ReasonForChangePopup, navTabs, addtagbody, promptbuilderbody, logoheader, Confirmationpopup, toaster, DataModalPopup, customizeTablePopup, customizeTextStylePopup, customizedStylePopup, watermarkPopup, PromptBuilderModalPopup, NewChatSourceModalPopup };
