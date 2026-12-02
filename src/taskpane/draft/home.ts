@@ -536,6 +536,16 @@ export async function generateCheckboxHistory(tag, type: "Summary" | "AITag", ta
     const activeSourcesList: string[] = activeSession.sources || tag.Sources || [];
     const activeSourceValuesList: string[] = activeSession.sourceValues || tag.TempSourceValue || [];
 
+    // The same file name can be uploaded under more than one source type, so selection is matched by value (VectorID / SourceValue).
+    // Name matching is only a fallback for sessions saved without values, and claims each name once.
+    const sourceNameOf = (src: any, sIdx: number) => src.SourceName || src.FileName || src.SourceValue || `Source ${sIdx + 1}`;
+    const sourceValueOf = (src: any, sIdx: number) => src.VectorID ? String(src.VectorID) : String(src.SourceValue || sourceNameOf(src, sIdx));
+    // New Chat stores the picked values in `sources`, the in-chat dropdown stores them in `sourceValues`
+    const activeValueSet = new Set([...activeSourceValuesList, ...activeSourcesList].map(String));
+    const matchByValue = Object.values(sourceGroups).some(items =>
+        items.some((src: any, sIdx: number) => activeValueSet.has(sourceValueOf(src, sIdx))));
+    const claimedNames = new Set<string>();
+
     const groupKeys = Object.keys(sourceGroups);
     let totalSourcesCount = 0;
     let selectedSourcesCount = 0;
@@ -547,13 +557,19 @@ export async function generateCheckboxHistory(tag, type: "Summary" | "AITag", ta
 
         const itemsHtml = items.map((src: any, sIdx: number) => {
             totalSourcesCount++;
-            const name = src.SourceName || src.FileName || src.SourceValue || `Source ${sIdx + 1}`;
-            const val = src.VectorID ? String(src.VectorID) : (src.SourceValue || name);
+            const name = sourceNameOf(src, sIdx);
+            const val = sourceValueOf(src, sIdx);
             const safeName = String(name).replace(/"/g, '&quot;');
             const safeVal = String(val).replace(/"/g, '&quot;');
 
-            const isChecked = activeSourcesList.some(s => String(s).toLowerCase() === String(name).toLowerCase()) ||
-                activeSourceValuesList.some(v => String(v) === String(val) || String(v) === String(src.VectorID));
+            const nameKey = String(name).toLowerCase();
+            let isChecked = false;
+            if (matchByValue) {
+                isChecked = activeValueSet.has(val);
+            } else if (!claimedNames.has(nameKey) && activeSourcesList.some(s => String(s).toLowerCase() === nameKey)) {
+                claimedNames.add(nameKey);
+                isChecked = true;
+            }
 
             if (isChecked) {
                 selectedSourcesCount++;
