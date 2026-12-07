@@ -24,7 +24,7 @@ import { initApproval, removeApprovalUI } from "./approval/approval";
 Office.onReady((info) => {
   if (info.host === Office.HostType.Word) {
     document.getElementById("app-body").style.display = "flex";
-    document.getElementById("footer").innerText = `© ${new Date().getFullYear()} - TrialAssure LINK AI Assistant ${CONFIG.version}`;
+    document.getElementById("footer").innerText = `© ${new Date().getFullYear()} - TrialAssure LINK AI Assistant ${CONFIG.version} - A Patented Technology`;
 
     // 1. Check for SSO start parameter (inside dialog)
     const ssoStart = getQueryParam('ssoStart');
