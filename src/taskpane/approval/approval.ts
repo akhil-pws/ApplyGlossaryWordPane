@@ -16,11 +16,10 @@ import { toaster } from "../components/bodyelements";
 import { requestReasonForChange } from "../components/reason-for-change";
 import { ApprovalApiAction, ApprovalHistoryData, ApprovalStatusData, getApprovalHistory, getApprovalStatus, setApproval } from "./approval.api";
 
-/**
- * Role entity (LINK AI web › User Role) that grants approve / unapprove with edit access; also the
- * Reason for Change module (LINK AI web › Settings › Reason for Change) for those actions.
- */
+/** Role entity (LINK AI web › User Role) that grants approve / unapprove with edit access. */
 const APPROVAL_MODULE = 'Approval Log';
+/** Reason for Change module (LINK AI web › Settings › Reason for Change) for approve / unapprove. */
+const APPROVAL_REASON_MODULE = 'Approve Document';
 const WRITE_ACCESS = 3; // UserRoleAccessID: 3 = edit, 2 = read, 1 = no access
 const DIALOG_HISTORY_LIMIT = 5;
 const LOCKED_TITLE = 'Locked while the document is approved';
@@ -661,7 +660,7 @@ export async function openApproveDialog(options: ApproveDialogOptions = {}) {
     if (!checkbox.checked) return;
     // Ask for a reason first when Reason for Change is enabled; cancelling keeps this dialog open
     confirmBtn.disabled = true;
-    const reason = await requestReasonForChange(APPROVAL_MODULE);
+    const reason = await requestReasonForChange(APPROVAL_REASON_MODULE);
     if (reason === undefined) {
       confirmBtn.disabled = !checkbox.checked;
       return;
@@ -727,7 +726,7 @@ export async function openUnapproveDialog(options: { historyOpen?: boolean, hist
   confirmBtn.addEventListener('click', async () => {
     // Ask for a reason first when Reason for Change is enabled; cancelling keeps this dialog open
     confirmBtn.disabled = true;
-    const reason = await requestReasonForChange(APPROVAL_MODULE);
+    const reason = await requestReasonForChange(APPROVAL_REASON_MODULE);
     if (reason === undefined) {
       confirmBtn.disabled = false;
       return;
