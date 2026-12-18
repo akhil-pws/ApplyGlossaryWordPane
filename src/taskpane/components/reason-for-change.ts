@@ -18,6 +18,8 @@ import { getReasonForChangeModules, ReasonForChangeModule } from "../api/reason-
 import { ReasonForChangePopup } from "./bodyelements";
 
 const MAX_LENGTH = 500;
+// Master switch: Reason for Change applies only while this module is enabled
+const MASTER_MODULE = 'Reason for Change';
 
 // Modules are fetched once per login and kept in memory; a new login token fetches again
 let modulesPromise: Promise<ReasonForChangeModule[]> | null = null;
@@ -37,15 +39,21 @@ function getModules(): Promise<ReasonForChangeModule[]> {
   return modulesPromise;
 }
 
-/** True when any of the given modules is active and requires a reason. */
+/**
+ * True when Reason for Change itself is enabled (its own "Reason for Change" module) and any of
+ * the given modules is active and requires a reason.
+ */
 export async function isReasonForChangeRequired(moduleNames: string | string[]): Promise<boolean> {
   const names = Array.isArray(moduleNames) ? moduleNames : [moduleNames];
   const isCached = !!modulesPromise && cachedToken === StoreService.getInstance().jwt;
   if (!isCached) UIService.toggleLoader(true);
   try {
     const modules = await getModules();
-    return modules.some(module =>
-      names.includes(module.ModuleName) && module.Status === 1 && module.IsRequired === 1);
+    const isEnabled = (module: ReasonForChangeModule) => module.Status === 1 && module.IsRequired === 1;
+    if (!modules.some(module => module.ModuleName === MASTER_MODULE && isEnabled(module))) {
+      return false;
+    }
+    return modules.some(module => names.includes(module.ModuleName) && isEnabled(module));
   } finally {
     if (!isCached) UIService.toggleLoader(false);
   }
