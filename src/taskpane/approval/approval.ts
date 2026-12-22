@@ -18,8 +18,9 @@ import { ApprovalApiAction, ApprovalHistoryData, ApprovalStatusData, getApproval
 
 /** Role entity (LINK AI web › User Role) that grants approve / unapprove with edit access. */
 const APPROVAL_MODULE = 'Approval Log';
-/** Reason for Change module (LINK AI web › Settings › Reason for Change) for approve / unapprove. */
-const APPROVAL_REASON_MODULE = 'Approve Document';
+/** Reason for Change modules (LINK AI web › Settings › Reason for Change), one per action. */
+const APPROVE_REASON_MODULE = 'Approve Document';
+const UNAPPROVE_REASON_MODULE = 'Unapprove Document';
 const WRITE_ACCESS = 3; // UserRoleAccessID: 3 = edit, 2 = read, 1 = no access
 const DIALOG_HISTORY_LIMIT = 5;
 const LOCKED_TITLE = 'Locked while the document is approved';
@@ -660,7 +661,7 @@ export async function openApproveDialog(options: ApproveDialogOptions = {}) {
     if (!checkbox.checked) return;
     // Ask for a reason first when Reason for Change is enabled; cancelling keeps this dialog open
     confirmBtn.disabled = true;
-    const reason = await requestReasonForChange(APPROVAL_REASON_MODULE);
+    const reason = await requestReasonForChange(APPROVE_REASON_MODULE);
     if (reason === undefined) {
       confirmBtn.disabled = !checkbox.checked;
       return;
@@ -726,7 +727,7 @@ export async function openUnapproveDialog(options: { historyOpen?: boolean, hist
   confirmBtn.addEventListener('click', async () => {
     // Ask for a reason first when Reason for Change is enabled; cancelling keeps this dialog open
     confirmBtn.disabled = true;
-    const reason = await requestReasonForChange(APPROVAL_REASON_MODULE);
+    const reason = await requestReasonForChange(UNAPPROVE_REASON_MODULE);
     if (reason === undefined) {
       confirmBtn.disabled = false;
       return;
