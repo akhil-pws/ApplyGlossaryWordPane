@@ -1492,3 +1492,37 @@ body.dark-theme #highlighted-text .sub-box:hover {
   background-color: #34404a;
   border-color: #6ea8fe;
 }
+
+
+/* Summary tag selection dialog */
+.summary-picker-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 4px;
+  font-weight: normal;
+  cursor: pointer;
+}
+
+.summary-picker-option input {
+  flex: 0 0 auto;
+  margin: 3px 0 0;
+}
+
+.summary-picker-option span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.summary-picker-list {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid #ced4da;
+  border-radius: 4px;
+}
+
+body.dark-theme .summary-picker-list {
+  border-color: #495057;
+}
