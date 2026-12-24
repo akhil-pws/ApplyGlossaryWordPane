@@ -38,8 +38,26 @@ export async function activateSummaryMode(payload: any, jwt: string): Promise<an
 
   return await response.json(); // if API returns JSON
 }
-export async function refreshSummaryMode(payload: { ReportHeadID: number; RefreshSummaryTag: boolean; ActiveDocument: string }, jwt: string): Promise<any> {
+export async function refreshSummaryMode(payload: { ReportHeadID: number; RefreshSummaryTag: boolean; SummaryTagIDs: number[]; ActiveDocument: string }, jwt: string): Promise<any> {
   const response = await fetch(`${baseUrl}/api/report/refresh-summarymode`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${jwt}`
+    },
+    body: JSON.stringify(payload)
+  });
+
+  if (!response.ok) {
+    throw new Error('Network response was not ok.');
+  }
+
+  return await response.json();
+}
+
+/** Regenerates only the given summary tags; responds with the same model as getSummaryTagsByReportHeadId. */
+export async function reprocessSummaryTags(payload: { ReportHeadID: number; SummaryTagIDs: number[] }, jwt: string): Promise<any> {
+  const response = await fetch(`${baseUrl}/api/report/reprocess-summarytags`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

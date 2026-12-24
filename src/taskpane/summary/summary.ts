@@ -5,14 +5,16 @@ import {
   getSummaryTagHistory,
   getSummaryTagStatus,
   refreshSummaryMode,
+  reprocessSummaryTags,
   addSummaryHistory
 } from "./summary.api";
 import { CONFIG } from "../utils/config";
 import { UIService } from "../services/ui.service";
 import { StoreService } from "../services/store.service";
 import { DocStorage } from "../utils/doc-storage";
-import { Confirmationpopup, toaster } from "../components/bodyelements";
+import { toaster } from "../components/bodyelements";
 import { confirmSwitchChatHistory } from "../draft/draft-functions";
+import { getSummaryTagId, openSummaryTagPicker } from "./summary-tag-picker";
 
 export var summarySelectedNames: string[] = [];
 
@@ -52,6 +54,12 @@ export async function loadSummarypage(availableKeys: any[]) {
             <li>
               <a class="dropdown-item" href="#" id="reanalyze-draft">
                 <i class="fa-solid fa-rotate-right me-2"></i> Re-analyze Draft
+              </a>
+            </li>
+
+            <li>
+              <a class="dropdown-item" href="#" id="reprocess-tags">
+                <i class="fa-solid fa-wand-magic-sparkles me-2"></i> Reprocess Tags
               </a>
             </li>
           </ul>
@@ -120,6 +128,7 @@ export async function loadSummarypage(availableKeys: any[]) {
   const addBtn = document.getElementById('add-btn-tag') as HTMLAnchorElement;
   const applyBtn = document.getElementById('apply-btn-tag') as HTMLAnchorElement;
   const reanalyzeBtn = document.getElementById('reanalyze-draft') as HTMLAnchorElement;
+  const reprocessBtn = document.getElementById('reprocess-tags') as HTMLAnchorElement;
 
   function disableActionButtons(disabled: boolean) {
     if (addBtn) addBtn.classList.toggle("disabled", disabled);
@@ -128,6 +137,7 @@ export async function loadSummarypage(availableKeys: any[]) {
 
   function setReanalyzeButtonState(enabled: boolean) {
     if (reanalyzeBtn) reanalyzeBtn.classList.toggle("disabled", !enabled);
+    if (reprocessBtn) reprocessBtn.classList.toggle("disabled", !enabled);
   }
 
   // ✅ Local state for this instance
@@ -553,83 +563,113 @@ export async function loadSummarypage(availableKeys: any[]) {
     }
   }
 
-  // ✅ Reanalyze wiring (same logic but triggers refresh + poll)
+  // ✅ Shows spinners on the given tags, calls the API, renders its summary model and polls until done
+  async function runSummaryRefresh(tagIds: number[], callApi: () => Promise<any>) {
+    const ids = new Set(tagIds);
+    const previousStatuses = new Map<any, any>();
+    const clearReprocessing = () => tagIds.forEach(id => delete store.reprocessingTagIds[String(id)]);
+
+    setReanalyzeButtonState(false);
+    disableActionButtons(true);
+    isSummaryLoading = true;
+    currentSummaryStatus = 1;
+
+    try {
+      // Start individual tag spinners immediately
+      allSummaryTags.filter(t => ids.has(getSummaryTagId(t))).forEach(t => {
+        previousStatuses.set(t, t.Status);
+        t.Status = "0";
+        store.reprocessingTagIds[String(getSummaryTagId(t))] = true;
+      });
+      renderRows();
+
+      const res = await callApi();
+      if (res?.Status === false) {
+        throw new Error(res.Message || "Summary refresh was rejected.");
+      }
+
+      // From here on the statuses returned by the API drive the spinners
+      clearReprocessing();
+
+      if (instanceId !== currentSummaryInstance) return;
+
+      // Immediately update state and UI from response
+      if (res?.Data?.SummaryTags) {
+        allSummaryTags = res.Data.SummaryTags;
+        store.summaryTagList = allSummaryTags;
+        store.sourceSummaryList = deduplicateSummarySources(res.Data.SummarySources || []);
+        currentSummaryStatus = res.Data.SummaryTagGenerated;
+        filtered = allSummaryTags;
+
+        if (allSummaryTags.length > 0) {
+          summarySelectedNames = normalizeNames(allSummaryTags);
+        }
+
+        renderAll();
+      }
+
+      // poll again until done
+      await pollSummaryUntilDone();
+
+    } catch (err) {
+      console.error("Refresh failed:", err);
+      clearReprocessing();
+      previousStatuses.forEach((status, tag) => (tag.Status = status));
+      if (instanceId === currentSummaryInstance) {
+        currentSummaryStatus = 2;
+        renderAll();
+        toaster("Failed to refresh summary tags", "error");
+      }
+    } finally {
+      if (instanceId === currentSummaryInstance) {
+        setReanalyzeButtonState(true);
+        disableActionButtons(false);
+        isSummaryLoading = false;
+      }
+    }
+  }
+
+  // ✅ Re-analyze the draft and refresh all, selected or none of the summary tags
   reanalyzeBtn?.addEventListener('click', async () => {
     if (isSummaryLoading || reanalyzeBtn.classList.contains("disabled")) return;
 
-    const popupContainer = document.getElementById("confirmation-popup");
-    if (!popupContainer) return;
+    const choice = await openSummaryTagPicker({
+      title: "Re-analyze Draft",
+      message: "Which summary tags do you want to refresh?",
+      confirmLabel: "Re-analyze",
+      tags: allSummaryTags,
+      showScope: true
+    });
+    if (!choice || isSummaryLoading || instanceId !== currentSummaryInstance) return;
 
-    popupContainer.innerHTML = Confirmationpopup("Do you want to refresh all summary tags of the draft?");
+    // No tag spinners in this case, so say that the request is running
+    if (choice.scope === 'none') toaster("Re-analyzing draft...", "success");
 
-    // Change button labels to No/Yes as requested
-    const cancelBtn = document.getElementById("confirmation-popup-cancel");
-    const confirmBtn = document.getElementById("confirmation-popup-confirm");
+    await runSummaryRefresh(choice.tagIds, async () => refreshSummaryMode({
+      ReportHeadID: Number(store.documentID),
+      RefreshSummaryTag: choice.scope !== 'none',
+      SummaryTagIDs: choice.tagIds,
+      ActiveDocument: await getWordAsBase64()
+    }, store.jwt));
+  });
 
-    if (cancelBtn) cancelBtn.innerText = "No";
-    if (confirmBtn) confirmBtn.innerText = "Yes";
+  // ✅ Reprocess only the selected tags, without re-analyzing the draft
+  reprocessBtn?.addEventListener('click', async () => {
+    if (isSummaryLoading || reprocessBtn.classList.contains("disabled")) return;
 
-    const handleAction = async (refresh: boolean) => {
-      popupContainer.innerHTML = ""; // Close popup
-      if (refresh === null) {
-        // Just cancel
-        return;
-      }
-      try {
-        setReanalyzeButtonState(false);
-        disableActionButtons(true);
-        isSummaryLoading = true;
-        currentSummaryStatus = 1;
+    const choice = await openSummaryTagPicker({
+      title: "Reprocess Tags",
+      message: "Select the summary tags to reprocess.",
+      confirmLabel: "Reprocess",
+      tags: allSummaryTags,
+      showScope: false
+    });
+    if (!choice || isSummaryLoading || instanceId !== currentSummaryInstance) return;
 
-        // Start individual tag spinners immediately
-        allSummaryTags.forEach(t => {
-          t.Status = "0";
-          store.reprocessingTagIds[String(t.ID || t.ReportHeadSummaryTagID)] = true;
-        });
-        renderRows();
-
-        const base64Data = await getWordAsBase64();
-        const payload = {
-          ReportHeadID: Number(store.documentID),
-          RefreshSummaryTag: refresh,
-          ActiveDocument: base64Data
-        };
-
-        const res = await refreshSummaryMode(payload, store.jwt);
-
-        if (instanceId !== currentSummaryInstance) return;
-
-        // Immediately update state and UI from response
-        if (res?.Data) {
-          allSummaryTags = res.Data.SummaryTags || [];
-          store.summaryTagList = allSummaryTags;
-          store.sourceSummaryList = deduplicateSummarySources(res.Data.SummarySources || []);
-          currentSummaryStatus = res.Data.SummaryTagGenerated;
-          filtered = allSummaryTags;
-
-          if (allSummaryTags && allSummaryTags.length > 0) {
-            summarySelectedNames = normalizeNames(allSummaryTags);
-          }
-
-          renderAll();
-        }
-
-        // poll again until done
-        await pollSummaryUntilDone();
-
-      } catch (err) {
-        console.error("Refresh failed:", err);
-      } finally {
-        if (instanceId === currentSummaryInstance) {
-          setReanalyzeButtonState(true);
-          disableActionButtons(false);
-          isSummaryLoading = false;
-        }
-      }
-    };
-
-    document.getElementById("confirmation-popup-confirm")?.addEventListener("click", () => handleAction(true));
-    document.getElementById("confirmation-popup-cancel")?.addEventListener("click", () => handleAction(false));
+    await runSummaryRefresh(choice.tagIds, () => reprocessSummaryTags({
+      ReportHeadID: Number(store.documentID),
+      SummaryTagIDs: choice.tagIds
+    }, store.jwt));
   });
 
   // ✅ Final: run new logic
