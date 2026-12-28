@@ -1,5 +1,6 @@
 import { getPromptTemplateById, updateGroupKey, updateAiHistory, updatePromptTemplate } from "./draft.api";
 import { chatfooter, responseModeBar, bindResponseModeEvents, canUseAgentMode, copyText, generateChatHistoryHtml, insertLineWithHeadingStyle, removeQuotes, switchToAddTag, updateEditorFinalTable, colorTable, svgBase64ToPngBase64, resolveWordTableStyle, renderSelectedTags, parseHtmlTableToGrid, transposeGrid, detectTableCase, confirmSwitchChatHistory, applyCustomTextStyleToCell, escapeHtml, REPROCESS_MESSAGE, getSelectableSources } from "./draft-functions";
+import { isSummaryTagProcessing } from "../summary/summary-tag-picker";
 import { addGenAITags, applyTagFn, createMultiSelectDropdown, mentionDropdownFn } from "../taskpane";
 import { StoreService } from "../services/store.service";
 import { AIService } from "../services/ai.service";
@@ -706,6 +707,9 @@ export async function generateCheckboxHistory(tag, type: "Summary" | "AITag", ta
             ${generateChatHistoryHtml(history, chatSourcesForDisplay)}
         </div>
     `;
+
+    // AI tags get this flag from their own status sync
+    if (type === 'Summary') tag.IsReprocess = isSummaryTagProcessing(tag);
 
     // Standard / Agent toggle (AI and Summary tags); starts on the prompt's default mode
     const responseModeHtml = canUseAgentMode()

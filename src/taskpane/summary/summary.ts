@@ -11,10 +11,11 @@ import {
 import { CONFIG } from "../utils/config";
 import { UIService } from "../services/ui.service";
 import { StoreService } from "../services/store.service";
+import { AIService } from "../services/ai.service";
 import { DocStorage } from "../utils/doc-storage";
 import { toaster } from "../components/bodyelements";
 import { confirmSwitchChatHistory } from "../draft/draft-functions";
-import { getSummaryTagId, openSummaryTagPicker } from "./summary-tag-picker";
+import { getSummaryTagId, isSummaryTagProcessing, openSummaryTagPicker } from "./summary-tag-picker";
 
 export var summarySelectedNames: string[] = [];
 
@@ -474,6 +475,7 @@ export async function loadSummarypage(availableKeys: any[]) {
         finishRequest();
         tag.Status = "2";
         renderAll();
+        await syncOpenChatLock();
         return;
       }
 
@@ -505,6 +507,7 @@ export async function loadSummarypage(availableKeys: any[]) {
       finishRequest();
       tag.Status = "2";
       renderAll();
+      await syncOpenChatLock();
     } finally {
       requestsInFlight--;
     }
@@ -539,6 +542,25 @@ export async function loadSummarypage(availableKeys: any[]) {
     }
   }
 
+  // ✅ Blocks sending prompts in the open chat while its tag is processing, and unblocks it afterwards
+  async function syncOpenChatLock() {
+    if (instanceId !== currentSummaryInstance || store.isPendingResponse) return;
+    if (document.getElementById('chatFooter')?.dataset.chatType !== 'Summary') return;
+
+    const openTag = allSummaryTags.find(t => getSummaryTagId(t) === store.currentChatTagId);
+    if (!openTag) return;
+
+    // The loader is only shown while the chat is blocked
+    const isBlocked = !!document.querySelector('#app-body .horizontal-loader');
+    const isProcessing = isSummaryTagProcessing(openTag);
+    if (isProcessing && !isBlocked) {
+      openTag.IsReprocess = true;
+      AIService.showChatReprocessState();
+    } else if (!isProcessing && isBlocked) {
+      await refreshOpenChat(openTag);
+    }
+  }
+
   // ✅ Ping API every 10 sec until status becomes 2 and all tags processed
   async function pollSummaryUntilDone() {
     try {
@@ -570,6 +592,7 @@ export async function loadSummarypage(availableKeys: any[]) {
             }
           }
           renderAll();
+          await syncOpenChatLock();
         }
 
         // Check if all tags are processed (status != "0")
@@ -595,6 +618,7 @@ export async function loadSummarypage(availableKeys: any[]) {
           }
 
           renderAll();
+          await syncOpenChatLock();
           break;
         }
 
@@ -665,6 +689,7 @@ export async function loadSummarypage(availableKeys: any[]) {
         }
 
         renderAll();
+        await syncOpenChatLock();
       }
 
       // poll again until done
@@ -679,6 +704,7 @@ export async function loadSummarypage(availableKeys: any[]) {
       if (instanceId === currentSummaryInstance) {
         currentSummaryStatus = 2;
         renderAll();
+        await syncOpenChatLock();
       }
     } finally {
       if (instanceId === currentSummaryInstance) {
