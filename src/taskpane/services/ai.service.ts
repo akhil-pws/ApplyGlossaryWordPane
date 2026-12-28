@@ -91,7 +91,7 @@ export class AIService {
     }
 
     // Applies the same locked state chatfooter renders when a refresh starts with the chat already open
-    private static showChatReprocessState(): void {
+    static showChatReprocessState(): void {
         ['chatInput', 'promptBuilderButton', 'sendPromptButton', 'responseModeStandard', 'responseModeAgent'].forEach((id) => {
             const control = document.getElementById(id);
             control?.setAttribute('disabled', 'true');

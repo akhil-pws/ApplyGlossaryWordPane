@@ -21,6 +21,14 @@ export function getSummaryTagId(tag: any): number {
   return Number(tag.ID || tag.ReportHeadSummaryTagID);
 }
 
+/** True while a summary tag is being generated. Uses the current list entry, as an open chat can hold an older copy of the tag. */
+export function isSummaryTagProcessing(tag: any): boolean {
+  const store = StoreService.getInstance();
+  const id = getSummaryTagId(tag);
+  const current = store.summaryTagList?.find((t: any) => getSummaryTagId(t) === id) || tag;
+  return String(current.Status) === '0' || !!store.reprocessingTagIds[String(id)];
+}
+
 /** Tag selection dialog of Summary mode. Resolves null when the user cancels. */
 export function openSummaryTagPicker(options: SummaryTagPickerOptions): Promise<SummaryTagPickerResult | null> {
   const host = document.getElementById('confirmation-popup');
