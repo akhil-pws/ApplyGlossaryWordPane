@@ -20,6 +20,13 @@ export var summarySelectedNames: string[] = [];
 
 let currentSummaryInstance = 0;
 
+// Shared by all page instances, so the list still tracks a refresh after a chat was opened and closed.
+// Tags whose reprocess request the server hasn't answered yet: the status it reports for them is outdated.
+const requestPendingTagIds = new Set<string>();
+let requestsInFlight = 0;
+// True from the start of a refresh until polling sees it done
+let refreshRunning = false;
+
 /** Ends the running summary page's status polling (loops check their instance id); loadSummarypage restarts it. */
 export function stopSummaryPolling() {
   currentSummaryInstance++;
@@ -388,7 +395,8 @@ export async function loadSummarypage(availableKeys: any[]) {
       const summaryStatus = currentSummaryStatus;
 
       // Check if any tag is still processing (status 0) or manually reprocessing
-      const hasProcessingTags = allSummaryTags.some(t => String(t.Status) === "0" || store.reprocessingTagIds[String(t.ID || t.ReportHeadSummaryTagID)]);
+      const hasProcessingTags = refreshRunning || requestsInFlight > 0
+        || allSummaryTags.some(t => String(t.Status) === "0" || store.reprocessingTagIds[String(t.ID || t.ReportHeadSummaryTagID)]);
 
       if (summaryStatus === 2 && !hasProcessingTags) {
         setReanalyzeButtonState(true);
@@ -401,8 +409,8 @@ export async function loadSummarypage(availableKeys: any[]) {
         return;
       }
 
-      // status 0 -> activate once, then poll until 2
-      if (summaryStatus === 0) {
+      // status 0 -> activate once, then poll until 2 (the API can also report 0 while our own refresh runs)
+      if (summaryStatus === 0 && !refreshRunning && requestsInFlight === 0) {
         if (!hasActivated) {
           try {
             hasActivated = true;
@@ -446,7 +454,15 @@ export async function loadSummarypage(availableKeys: any[]) {
 
   // ✅ Reprocess a single tag
   async function reprocessTag(tag: any) {
+    const tagKey = String(getSummaryTagId(tag));
+    const finishRequest = () => {
+      requestPendingTagIds.delete(tagKey);
+      delete store.reprocessingTagIds[tagKey];
+    };
+    requestsInFlight++;
     try {
+      requestPendingTagIds.add(tagKey);
+      store.reprocessingTagIds[tagKey] = true;
       tag.Status = "0"; // Show spinner immediately
       renderAll();
       const jwt = store.jwt;
@@ -455,6 +471,7 @@ export async function loadSummarypage(availableKeys: any[]) {
 
       if (history.length === 0) {
         toaster("No history found to reprocess", "error");
+        finishRequest();
         tag.Status = "2";
         renderAll();
         return;
@@ -473,7 +490,8 @@ export async function loadSummarypage(availableKeys: any[]) {
       };
 
       await addSummaryHistory(payload, jwt);
-      store.reprocessingTagIds[String(tag.ID || tag.ReportHeadSummaryTagID)] = true;
+      // From here on the polled status drives the spinner
+      finishRequest();
 
       // Start polling if not already running (status 1)
       if (currentSummaryStatus !== 1) {
@@ -484,8 +502,40 @@ export async function loadSummarypage(availableKeys: any[]) {
     } catch (err) {
       console.error("Reprocess failed:", err);
       toaster("Reprocess failed", "error");
+      finishRequest();
       tag.Status = "2";
       renderAll();
+    } finally {
+      requestsInFlight--;
+    }
+  }
+
+  // ✅ Reloads the chat of a tag that finished processing, if it is the one on screen
+  async function refreshOpenChat(tag: any) {
+    const tagId = getSummaryTagId(tag);
+    // A prompt being sent renders its own result
+    const isOpen = () => instanceId === currentSummaryInstance && store.currentChatTagId === tagId && !store.isPendingResponse;
+    if (!isOpen()) return;
+
+    try {
+      const { generateCheckboxHistory } = await import("../draft/home");
+      if (!isOpen()) return;
+      const html = await generateCheckboxHistory(tag, "Summary");
+      const appBody = document.getElementById('app-body');
+      if (!appBody || !isOpen()) return;
+
+      // Keep what the user was typing
+      const oldInput = document.getElementById('chatInput') as HTMLTextAreaElement | null;
+      const typed = oldInput?.value || '';
+      const hadFocus = !!oldInput && document.activeElement === oldInput;
+      appBody.innerHTML = html;
+      const newInput = document.getElementById('chatInput') as HTMLTextAreaElement | null;
+      if (newInput) {
+        if (typed) newInput.value = typed;
+        if (hadFocus) newInput.focus();
+      }
+    } catch (err) {
+      console.error("Refreshing the open chat failed:", err);
     }
   }
 
@@ -506,21 +556,16 @@ export async function loadSummarypage(availableKeys: any[]) {
         if (tagStatuses && tagStatuses.length > 0) {
           for (const ts of tagStatuses) { // Use for...of for await inside loop
             const matchingTag = allSummaryTags.find(t => (t.ReportHeadSummaryTagID || t.ID) === ts.ReportHeadSummaryTagID);
-            if (matchingTag) {
+            if (matchingTag && !requestPendingTagIds.has(String(ts.ReportHeadSummaryTagID))) {
               const oldStatus = String(matchingTag.Status);
               matchingTag.Status = String(ts.Status);
 
-              if (String(ts.Status) !== "2") {
-                delete store.reprocessingTagIds[String(ts.ReportHeadSummaryTagID)];
-              }
+              delete store.reprocessingTagIds[String(ts.ReportHeadSummaryTagID)];
 
-              // Auto-refresh chat if currently viewing this tag and status changed from 0
-              if (store.currentChatTagId === ts.ReportHeadSummaryTagID && oldStatus === "0" && String(ts.Status) !== "0") {
-                const { generateCheckboxHistory } = await import("../draft/home");
-                generateCheckboxHistory(matchingTag, "Summary").then(html => {
-                  const appBody = document.getElementById('app-body');
-                  if (appBody && store.currentChatTagId === ts.ReportHeadSummaryTagID) appBody.innerHTML = html;
-                });
+              if (oldStatus === "0" && String(ts.Status) !== "0") {
+                // Messages loaded while the tag was processing are outdated: drop them so the chat is fetched again
+                matchingTag.ChatSessions = [];
+                await refreshOpenChat(matchingTag);
               }
             }
           }
@@ -531,7 +576,8 @@ export async function loadSummarypage(availableKeys: any[]) {
         // We consider it done only if status is 2 and there are no tags with Status "0"
         const allTagsProcessed = tagStatuses.length > 0 ? tagStatuses.every((t: any) => String(t.Status) !== "0") : true;
 
-        if (status === 2 && allTagsProcessed) {
+        if (status === 2 && allTagsProcessed && requestsInFlight === 0) {
+          refreshRunning = false;
           setReanalyzeButtonState(true);
           disableActionButtons(false);
           isSummaryLoading = false;
@@ -567,7 +613,20 @@ export async function loadSummarypage(availableKeys: any[]) {
   async function runSummaryRefresh(tagIds: number[], callApi: () => Promise<any>) {
     const ids = new Set(tagIds);
     const previousStatuses = new Map<any, any>();
-    const clearReprocessing = () => tagIds.forEach(id => delete store.reprocessingTagIds[String(id)]);
+    let requestDone = false;
+    const finishRequest = () => {
+      if (requestDone) return;
+      requestDone = true;
+      requestsInFlight--;
+      tagIds.forEach(id => {
+        requestPendingTagIds.delete(String(id));
+        delete store.reprocessingTagIds[String(id)];
+      });
+    };
+
+    requestsInFlight++;
+    refreshRunning = true;
+    tagIds.forEach(id => requestPendingTagIds.add(String(id)));
 
     setReanalyzeButtonState(false);
     disableActionButtons(true);
@@ -589,7 +648,7 @@ export async function loadSummarypage(availableKeys: any[]) {
       }
 
       // From here on the statuses returned by the API drive the spinners
-      clearReprocessing();
+      finishRequest();
 
       if (instanceId !== currentSummaryInstance) return;
 
@@ -613,12 +672,13 @@ export async function loadSummarypage(availableKeys: any[]) {
 
     } catch (err) {
       console.error("Refresh failed:", err);
-      clearReprocessing();
+      finishRequest();
+      refreshRunning = false;
       previousStatuses.forEach((status, tag) => (tag.Status = status));
+      toaster("Failed to refresh summary tags", "error");
       if (instanceId === currentSummaryInstance) {
         currentSummaryStatus = 2;
         renderAll();
-        toaster("Failed to refresh summary tags", "error");
       }
     } finally {
       if (instanceId === currentSummaryInstance) {
@@ -674,10 +734,12 @@ export async function loadSummarypage(availableKeys: any[]) {
 
   // ✅ Final: run new logic
   await firstLoadAndRender();
+  if (instanceId !== currentSummaryInstance) return;
 
-  // Reopen last active Summary Tag if applicable
+  // Reopen last active Summary Tag if applicable (a chat opened while the page was still polling is already up to date)
   const savedTagId = DocStorage.getItem("currentChatTagId");
-  if (savedTagId && savedTagId !== "-1") {
+  const isChatShown = document.getElementById('chatFooter')?.dataset.chatType === 'Summary';
+  if (savedTagId && savedTagId !== "-1" && !isChatShown) {
     store.currentChatTagId = Number(savedTagId);
     const activeTag = allSummaryTags.find(t => (t.ID || t.ReportHeadSummaryTagID) === store.currentChatTagId);
     if (activeTag) {
